@@ -1,0 +1,42 @@
+{
+  "name": "imessage-confirm-mcp",
+  "version": "0.1.0",
+  "description": "A local stdio MCP server for macOS Messages where every send is a two-step, preview-bound confirmation.",
+  "module": "src/index.ts",
+  "type": "module",
+  "license": "MIT",
+  "author": "Stephen Blatt",
+  "keywords": ["mcp", "model-context-protocol", "imessage", "messages", "macos", "bun", "ai-agents", "confirmation"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sblattj/imessage-confirm-mcp.git"
+  },
+  "homepage": "https://github.com/sblattj/imessage-confirm-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/sblattj/imessage-confirm-mcp/issues"
+  },
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "os": ["darwin"],
+  "files": ["src/", "scripts/*.applescript", "scripts/copy-snapshot.ts", "README.md", "LICENSE"],
+  "scripts": {
+    "start": "bun src/index.ts",
+    "test": "IMESSAGE_MCP_QUIET=1 bun test",
+    "typecheck": "bunx tsc --noEmit -p .",
+    "smoke:live": "bun scripts/smoke-live.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  },
+  "peerDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "bin": {
+    "imessage-confirm-mcp": "src/index.ts"
+  }
+}

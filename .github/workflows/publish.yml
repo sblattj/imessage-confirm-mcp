@@ -1,0 +1,60 @@
+# Publishes to npm with trusted publishing (OIDC) and provenance when a `v*` tag is pushed.
+#
+# Prerequisites:
+#   - npm CLI >= 11.5.1 (the "npm i -g npm@latest" step below ensures it). Trusted publishing
+#     needs that version and uses the job's OIDC token instead of an NPM_TOKEN secret.
+#   - On npmjs.com, the package must list a trusted publisher: this GitHub repository
+#     (sblattj/imessage-confirm-mcp) and the workflow file name `publish.yml`.
+#   - The very first publish of a new package name is manual: npm cannot attach a trusted
+#     publisher to a name that does not exist yet. Publish 0.1.0 once by hand, register the
+#     publisher on npmjs.com, and every later tag publishes through this workflow.
+#
+# The workflow is idempotent: re-running a tag skips publishing if that version is already on npm,
+# and only creates the GitHub Release if one does not exist.
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  id-token: write
+  contents: write
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm i -g npm@latest
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - name: Check whether this version is already published
+        id: check
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! npm view imessage-confirm-mcp version >/dev/null 2>&1; then
+            echo "::notice::imessage-confirm-mcp does not exist on npm yet. The first publish of a new name is manual; wire trusted publishing after it."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$(npm view "imessage-confirm-mcp@${VERSION}" version 2>/dev/null)" ]; then
+            echo "::notice::imessage-confirm-mcp@${VERSION} is already on npm; skipping publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish to npm
+        if: steps.check.outputs.skip != 'true'
+        run: npm publish --provenance --access public
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION" '/^## /{p = ($2 == v)} p' CHANGELOG.md > /tmp/release-notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file /tmp/release-notes.md
