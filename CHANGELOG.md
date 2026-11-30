@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- `typescript` moved from `peerDependencies` to `devDependencies`, so installing the package no longer pulls a TypeScript compiler.
+- The server reports its version from `package.json`, so `serverInfo.version` cannot drift from the published version.
+
 ## 0.1.0
 
 Initial release.

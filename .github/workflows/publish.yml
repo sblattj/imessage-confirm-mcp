@@ -6,7 +6,7 @@
 #   - On npmjs.com, the package must list a trusted publisher: this GitHub repository
 #     (sblattj/imessage-confirm-mcp) and the workflow file name `publish.yml`.
 #   - The very first publish of a new package name is manual: npm cannot attach a trusted
-#     publisher to a name that does not exist yet. Publish 0.1.0 once by hand, register the
+#     publisher to a name that does not exist yet. Publish the first version once by hand, register the
 #     publisher on npmjs.com, and every later tag publishes through this workflow.
 #
 # The workflow is idempotent: re-running a tag skips publishing if that version is already on npm,

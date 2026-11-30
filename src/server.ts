@@ -9,6 +9,7 @@ import { findChats, listChats, messageByGuid, outgoingStatus, readChat, searchMe
 import { Sender, type Runner } from "./send.ts";
 import { Snapshot, type SnapshotOptions } from "./snapshot.ts";
 import { appleToIso } from "./dates.ts";
+import pkg from "../package.json" with { type: "json" };
 
 export interface ServerConfig {
   chatDbPath: string;
@@ -92,7 +93,7 @@ export function createServer(cfg: ServerConfig) {
   };
   const sender = new Sender({ db: chatDb, nameOf, runner: cfg.runner, dryRun: cfg.dryRun, allowlist: cfg.allowlist });
 
-  const server = new McpServer({ name: "imessage-confirm-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "imessage-confirm-mcp", version: pkg.version });
 
   server.registerTool(
     "resolve_contact",
