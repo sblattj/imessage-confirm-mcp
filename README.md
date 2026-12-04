@@ -59,8 +59,8 @@ Requires Bun 1.2 or newer. The code uses `bun:sqlite` and other Bun APIs, so the
 |---|---|
 | `resolve_contact` | Contacts lookup by name (all words must match). Each card comes back **separately** with labeled handles and their existing chat ids. `"me"` returns your own card. |
 | `list_chats` | Recent chats, newest first: chat id (a send target), group flag, participants with names, last-message preview. `limit` (200 max), `since`. |
-| `read_chat` | Messages of one chat id, or of a person's handle (all their 1:1 chats merged). `limit` (200 max), `since`, `before`, `maxChars`, `includeReactions`. Attachments are **metadata only**. |
-| `search_messages` | Case-insensitive search over decoded bodies, newest first. Bounded by `since` (default 365d), `limit` (100 max) and `scanLimit` (200k rows max). `windowFullySearched:false` means an empty result is not proof of absence. |
+| `read_chat` | Messages of one chat id, or of a person's handle (all their 1:1 chats merged). `limit` (200 max), `since`, `before`, `maxChars`, `includeReactions`. Attachments are **metadata only**. Messages in Recently Deleted are included, flagged `recentlyDeleted: true`. |
+| `search_messages` | Case-insensitive search over decoded bodies, newest first. Bounded by `since` (default 365d), `limit` (100 max) and `scanLimit` (200k rows max). `windowFullySearched:false` means an empty result is not proof of absence. Includes Recently Deleted messages (a verification code that Clean Up Automatically removed after AutoFill), flagged `recentlyDeleted: true`. |
 | `prepare_send_text` | Step 1: resolve the exact recipient, return a preview (handle, name, route, exact text, warnings) and a `previewId`. Sends nothing. |
 | `prepare_send_file` | Step 1 for an image/file: same, plus file size and sha256. |
 | `send_prepared` | Step 2: `{previewId, confirm: true}` sends exactly the preview, once. Expires after 10 min. `dryRun` supported. |

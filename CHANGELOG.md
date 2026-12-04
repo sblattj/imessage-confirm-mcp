@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- `search_messages`, `read_chat` and `message_status` now include messages in Messages' Recently Deleted (`chat_recoverable_message_join`), flagged `recentlyDeleted: true` on each message. With Clean Up Automatically on, macOS deletes a verification-code text seconds after its code is AutoFilled, so a search for the code used to come back empty. Fixes #1.
+- Works unchanged on a `chat.db` without that table (older macOS).
+
 ## 0.1.1
 
 - `typescript` moved from `peerDependencies` to `devDependencies`, so installing the package no longer pulls a TypeScript compiler.

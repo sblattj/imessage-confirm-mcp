@@ -47,6 +47,9 @@ export interface MessageRow {
   deliveredAt: string | null;
   readAt: string | null;
   attachments: AttachmentMeta[];
+  /** In Messages' Recently Deleted (linked through `chat_recoverable_message_join`), e.g. a
+   *  verification code that Clean Up Automatically removed after AutoFill (issue #1). */
+  recentlyDeleted: boolean;
 }
 
 const clamp = (n: number | undefined, def: number, max: number) => Math.max(1, Math.min(max, Math.floor(n ?? def)));
@@ -116,7 +119,21 @@ export function listChats(db: Database, opts: { limit?: number; since?: Date; na
 }
 
 const MSG_COLS = `m.ROWID id, m.guid, m.date, m.is_from_me me, m.text, m.attributedBody ab, m.service, m.error, m.is_sent, m.is_delivered,
-  m.is_read, m.date_delivered, m.date_read, m.associated_message_type amt, m.item_type, m.cache_has_attachments att, h.id sender, c.guid chat_guid`;
+  m.is_read, m.date_delivered, m.date_read, m.associated_message_type amt, m.item_type, m.cache_has_attachments att, h.id sender, c.guid chat_guid, cmj.deleted`;
+
+const hasRecoverable = new WeakMap<Database, boolean>();
+/** The chat <-> message link as a subquery that callers alias `cmj`: live links plus, where the
+ *  table exists (macOS 13+), Recently Deleted links, so a deleted-but-recoverable row is still
+ *  found. `deleted` is 1 for a Recently Deleted row. */
+function chatLink(db: Database): string {
+  let has = hasRecoverable.get(db);
+  if (has === undefined) {
+    has = !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_recoverable_message_join'").get();
+    hasRecoverable.set(db, has);
+  }
+  const live = "SELECT chat_id, message_id, 0 AS deleted FROM chat_message_join";
+  return has ? `(${live} UNION ALL SELECT chat_id, message_id, 1 AS deleted FROM chat_recoverable_message_join)` : `(${live})`;
+}
 
 function kindOf(amt: number | null, itemType: number | null): MessageRow["kind"] {
   if (amt && amt >= 2000) return "reaction";
@@ -163,6 +180,7 @@ function toRow(r: any, atts: Map<number, AttachmentMeta[]>, nameOf: NameOf, maxC
     deliveredAt: appleToIso(r.date_delivered),
     readAt: appleToIso(r.date_read),
     attachments: atts.get(r.id) ?? [],
+    recentlyDeleted: r.deleted === 1,
   };
 }
 
@@ -183,7 +201,7 @@ export function readChat(
   const reactions = opts.includeReactions ? "" : "AND (m.associated_message_type IS NULL OR m.associated_message_type < 2000)";
   const rows = db
     .query(
-      `SELECT ${MSG_COLS} FROM chat_message_join cmj JOIN message m ON m.ROWID = cmj.message_id JOIN chat c ON c.ROWID = cmj.chat_id
+      `SELECT ${MSG_COLS} FROM ${chatLink(db)} cmj JOIN message m ON m.ROWID = cmj.message_id JOIN chat c ON c.ROWID = cmj.chat_id
        LEFT JOIN handle h ON h.ROWID = m.handle_id
        WHERE cmj.chat_id IN (${ids.map(() => "?").join(",")}) AND m.date >= ? ${beforeSql} ${reactions}
        ORDER BY m.date DESC LIMIT ?`,
@@ -229,25 +247,31 @@ export function searchMessages(
     where.push("m.is_from_me = ?");
     params.push(opts.fromMe ? 1 : 0);
   }
-  const stmt = db.query(
-    `SELECT ${MSG_COLS} FROM message m JOIN chat_message_join cmj ON cmj.message_id = m.ROWID JOIN chat c ON c.ROWID = cmj.chat_id
+  // prepare(), not query(): query() caches the statement, and breaking out of iterate() below
+  // would leave that cached statement mid-step for the next identical search.
+  const stmt = db.prepare(
+    `SELECT ${MSG_COLS} FROM message m JOIN ${chatLink(db)} cmj ON cmj.message_id = m.ROWID JOIN chat c ON c.ROWID = cmj.chat_id
      LEFT JOIN handle h ON h.ROWID = m.handle_id WHERE ${where.join(" AND ")} ORDER BY m.date DESC LIMIT ?`,
   );
   const hitsRaw: any[] = [];
   let scanned = 0;
   let oldest: number | null = null;
-  for (const r of stmt.iterate(...params, scanLimit + 1) as Iterable<any>) {
-    if (scanned === scanLimit) {
+  try {
+    for (const r of stmt.iterate(...params, scanLimit + 1) as Iterable<any>) {
+      if (scanned === scanLimit) {
+        scanned++;
+        break;
+      }
       scanned++;
-      break;
+      oldest = r.date;
+      const body = bodyOf(r.text, r.ab);
+      if (body && body.toLowerCase().includes(q)) {
+        hitsRaw.push(r);
+        if (hitsRaw.length >= limit) break;
+      }
     }
-    scanned++;
-    oldest = r.date;
-    const body = bodyOf(r.text, r.ab);
-    if (body && body.toLowerCase().includes(q)) {
-      hitsRaw.push(r);
-      if (hitsRaw.length >= limit) break;
-    }
+  } finally {
+    stmt.finalize();
   }
   const capped = scanned > scanLimit;
   const atts = attachmentsFor(db, hitsRaw.filter((r) => r.att).map((r) => r.id));
@@ -274,7 +298,7 @@ export function outgoingStatus(db: Database, ref: string, since: Date, opts: { l
   const ids = chats.map((c) => c.rowid);
   const rows = db
     .query(
-      `SELECT ${MSG_COLS} FROM chat_message_join cmj JOIN message m ON m.ROWID = cmj.message_id JOIN chat c ON c.ROWID = cmj.chat_id
+      `SELECT ${MSG_COLS} FROM ${chatLink(db)} cmj JOIN message m ON m.ROWID = cmj.message_id JOIN chat c ON c.ROWID = cmj.chat_id
        LEFT JOIN handle h ON h.ROWID = m.handle_id
        WHERE cmj.chat_id IN (${ids.map(() => "?").join(",")}) AND m.is_from_me = 1 AND m.date >= ? ORDER BY m.date DESC LIMIT ?`,
     )
@@ -292,7 +316,7 @@ export function outgoingStatus(db: Database, ref: string, since: Date, opts: { l
 export function messageByGuid(db: Database, guid: string, nameOf: NameOf = noNames) {
   const r = db
     .query(
-      `SELECT ${MSG_COLS} FROM message m JOIN chat_message_join cmj ON cmj.message_id = m.ROWID JOIN chat c ON c.ROWID = cmj.chat_id
+      `SELECT ${MSG_COLS} FROM message m JOIN ${chatLink(db)} cmj ON cmj.message_id = m.ROWID JOIN chat c ON c.ROWID = cmj.chat_id
        LEFT JOIN handle h ON h.ROWID = m.handle_id WHERE m.guid = ? LIMIT 1`,
     )
     .get(guid) as any;

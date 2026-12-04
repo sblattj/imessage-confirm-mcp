@@ -8,7 +8,7 @@ import { addressBookSources, cleanLabel, handleKey, loadCards, nameIndex, normal
 import { listChats, outgoingStatus, readChat, searchMessages, counts } from "../src/messages.ts";
 import { Sender, type Runner } from "../src/send.ts";
 import { Snapshot } from "../src/snapshot.ts";
-import { ALICE, BASE, BOB, CAROL_EMAIL, GROUP, buildFixtures } from "./fixture.ts";
+import { ALICE, BASE, BOB, CAROL_EMAIL, GROUP, SHORTCODE, buildChatDb, buildFixtures } from "./fixture.ts";
 
 let fx: ReturnType<typeof buildFixtures>;
 let db: Database;
@@ -114,7 +114,37 @@ describe("reads", () => {
     expect(s.messages.map((m) => m.verdict)).toEqual(["failed", "delivered"]);
     expect(s.messages[0]!.attachments[0]!.transferState).toBe(6);
   });
-  test("counts", () => expect(counts(db).messages).toBe(10));
+  test("search includes Recently Deleted rows, flagged (issue #1)", () => {
+    const r = searchMessages(db, "fixture passcode");
+    expect(r.hits.length).toBe(1);
+    expect(r.hits[0]!.chatId).toBe(`SMS;-;${SHORTCODE}`);
+    expect(r.hits[0]!.sender).toBe(SHORTCODE);
+    expect(r.hits[0]!.recentlyDeleted).toBe(true);
+    expect(searchMessages(db, "fixture hello").hits[0]!.recentlyDeleted).toBe(false);
+    expect(searchMessages(db, "fixture passcode", { chat: SHORTCODE }).hits.length).toBe(1);
+    expect(searchMessages(db, "fixture passcode", { chat: ALICE }).hits.length).toBe(0);
+  });
+  test("read_chat includes Recently Deleted rows, flagged (issue #1)", () => {
+    const r = readChat(db, SHORTCODE);
+    expect(r.chats.length).toBe(1);
+    expect(r.messages.length).toBe(1);
+    expect(r.messages[0]!.recentlyDeleted).toBe(true);
+    expect(readChat(db, ALICE).messages.every((m) => !m.recentlyDeleted)).toBe(true);
+  });
+  test("a chat.db without chat_recoverable_message_join (older macOS) still searches", () => {
+    const path = join(fx.dir, "chat-no-recoverable.db");
+    buildChatDb(path, { recoverable: false });
+    const old = new Database(path, { readonly: true });
+    try {
+      expect(searchMessages(old, "fixture passcode").hits.length).toBe(0);
+      expect(searchMessages(old, "fixture hello").hits[0]!.recentlyDeleted).toBe(false);
+      expect(readChat(old, ALICE).messages.length).toBe(3);
+      expect(readChat(old, SHORTCODE).messages.length).toBe(0);
+    } finally {
+      old.close();
+    }
+  });
+  test("counts", () => expect(counts(db).messages).toBe(11));
 });
 
 describe("snapshot", () => {
@@ -127,7 +157,7 @@ describe("snapshot", () => {
     expect(snap.generation).toBe(g);
     expect(() => a.run("DELETE FROM message")).toThrow();
     const live = new Database(fx.chatDb);
-    expect((live.query("select count(*) n from message").get() as any).n).toBe(10);
+    expect((live.query("select count(*) n from message").get() as any).n).toBe(11);
     live.close();
     snap.close();
   });
@@ -156,14 +186,14 @@ describe("snapshot when TCC denies the host", () => {
       expect(a).toBe(b);
       expect(fallbackCalls).toBe(1);
       expect(snap.route).toBe("launchd");
-      expect(counts(a.get("chat.db")!).messages).toBe(10);
+      expect(counts(a.get("chat.db")!).messages).toBe(11);
       const w = new Database(mirror);
       w.run("INSERT INTO message (ROWID, guid, date) VALUES (99, 'MSG-NEW', 1)");
       w.close();
       await Bun.sleep(250);
       const c = await snap.open();
       expect(fallbackCalls).toBe(2);
-      expect(counts(c.get("chat.db")!).messages).toBe(11);
+      expect(counts(c.get("chat.db")!).messages).toBe(12);
     } finally {
       snap.close();
       chmodSync(locked, 0o700);

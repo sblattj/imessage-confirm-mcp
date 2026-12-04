@@ -141,7 +141,7 @@ export function createServer(cfg: ServerConfig) {
     "read_chat",
     {
       description:
-        "Read messages from one chat, newest first. `chat` is a chat id from list_chats, or a person's handle (+E164 phone or email: all their 1:1 chats are merged). Attachments are metadata only (name, type, size, transfer state, path).",
+        "Read messages from one chat, newest first. `chat` is a chat id from list_chats, or a person's handle (+E164 phone or email: all their 1:1 chats are merged). Attachments are metadata only (name, type, size, transfer state, path). Includes messages in Recently Deleted, flagged `recentlyDeleted: true`.",
       inputSchema: {
         chat: z.string().min(1),
         limit: z.number().int().min(1).max(200).optional().describe("default 30"),
@@ -162,7 +162,7 @@ export function createServer(cfg: ServerConfig) {
     "search_messages",
     {
       description:
-        "Case-insensitive text search over message bodies (decodes attributedBody, so recent messages are covered), newest first. Bounded by `since` (default 365d) and `scanLimit` rows; `windowFullySearched:false` means older messages in the window were not searched, so an empty result is not proof of absence.",
+        "Case-insensitive text search over message bodies (decodes attributedBody, so recent messages are covered), newest first. Bounded by `since` (default 365d) and `scanLimit` rows; `windowFullySearched:false` means older messages in the window were not searched, so an empty result is not proof of absence. Includes messages in Recently Deleted (for example a verification code that Clean Up Automatically removed after AutoFill), flagged `recentlyDeleted: true`.",
       inputSchema: {
         query: z.string().min(1),
         chat: z.string().optional().describe("restrict to one chat id or handle"),

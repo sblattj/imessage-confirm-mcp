@@ -1,6 +1,6 @@
 {
   "name": "imessage-confirm-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A local stdio MCP server for macOS Messages where every send is a two-step, preview-bound confirmation.",
   "module": "src/index.ts",
   "type": "module",
