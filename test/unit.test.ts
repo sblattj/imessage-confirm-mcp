@@ -1,12 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bodyOf, decodeAttributedBody, encodeAttributedBodyForTests } from "../src/decode.ts";
 import { appleToIso, dateToAppleNs, parseSince } from "../src/dates.ts";
 import { addressBookSources, cleanLabel, handleKey, loadCards, nameIndex, normalizePhone, searchCards } from "../src/contacts.ts";
 import { listChats, outgoingStatus, readChat, searchMessages, counts } from "../src/messages.ts";
-import { Sender, type Runner } from "../src/send.ts";
+import { HASH_CHUNK, Sender, sha256File, type Runner } from "../src/send.ts";
 import { Snapshot } from "../src/snapshot.ts";
 import { ALICE, BASE, BOB, CAROL_EMAIL, GROUP, SHORTCODE, buildChatDb, buildFixtures } from "./fixture.ts";
 
@@ -278,5 +279,24 @@ describe("send gate", () => {
     await s.send(p2.previewId, true);
     expect(calls[n]![1]!.startsWith(join(fx.dir, "att"))).toBe(true);
     expect(calls[n]![2]).toBe(BOB);
+  });
+});
+
+describe("file hashing", () => {
+  // Counts bytes per hash step, so loading the whole file again would fail here without timing anything.
+  test("feeds the hash from one buffer of at most HASH_CHUNK", () => {
+    const file = join(fx.dir, "large.bin");
+    const data = Buffer.alloc(HASH_CHUNK * 3 + 123, 7);
+    writeFileSync(file, data);
+    const want = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+    const steps = spyOn(Object.getPrototypeOf(createHash("sha256")), "update");
+    try {
+      expect(sha256File(file)).toBe(want);
+      const chunks = steps.mock.calls.map((c: any[]) => c[0] as Uint8Array);
+      expect(chunks.map((c) => c.length)).toEqual([HASH_CHUNK, HASH_CHUNK, HASH_CHUNK, 123]);
+      expect(new Set(chunks.map((c) => c.buffer)).size).toBe(1);
+    } finally {
+      steps.mockRestore();
+    }
   });
 });

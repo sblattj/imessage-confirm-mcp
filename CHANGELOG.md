@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- The package ships the server as one bundled file (`dist/index.js`) plus `scripts/`, with no runtime dependencies to install. Idle memory is lower. From a clone, `bun run build` makes the file; `bun src/index.ts` still works.
+- Files to send are hashed in 1 MiB chunks, so hashing a large file no longer loads it into memory.
+
 ## 0.1.2
 
 - `search_messages`, `read_chat` and `message_status` now include messages in Messages' Recently Deleted (`chat_recoverable_message_join`), flagged `recentlyDeleted: true` on each message. With Clean Up Automatically on, macOS deletes a verification-code text seconds after its code is AutoFilled, so a search for the code used to come back empty. Fixes #1.

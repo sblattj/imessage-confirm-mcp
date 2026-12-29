@@ -1,16 +1,26 @@
-// End-to-end through the real entry point: spawn `bun src/index.ts` over stdio against the fixture DBs,
-// list tools, call them. A fake `osascript` first on PATH records any call to a marker file, and the
-// test asserts it was never reached (sends run in dry-run mode only).
+// End-to-end through the shipped entry point: build the one bundled file, copy it with scripts/ to a
+// directory with no node_modules, spawn it over stdio against the fixture DBs, list tools, call them.
+// A fake `osascript` first on PATH records any call to a marker file, and the test asserts it was never
+// reached by a send (sends run in dry-run mode only).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ALICE, GROUP, buildFixtures } from "./fixture.ts";
 
 let fx: ReturnType<typeof buildFixtures>;
 let client: Client;
 let marker: string;
+let entry: string;
+let env: Record<string, string>;
+const repo = resolve(import.meta.dir, "..");
+
+const connect = async (extra: Record<string, string> = {}) => {
+  const c = new Client({ name: "test", version: "0" });
+  await c.connect(new StdioClientTransport({ command: process.execPath, args: [entry], env: { ...env, ...extra }, stderr: "ignore" }));
+  return c;
+};
 
 const call = async (name: string, args: Record<string, unknown> = {}) => {
   const r: any = await client.callTool({ name, arguments: args });
@@ -23,29 +33,40 @@ beforeAll(async () => {
   const bin = join(fx.dir, "bin");
   mkdirSync(bin);
   marker = join(fx.dir, "osascript-called");
-  writeFileSync(join(bin, "osascript"), `#!/bin/sh\necho called >> "${marker}"\nexit 99\n`);
+  writeFileSync(join(bin, "osascript"), `#!/bin/sh\necho "$@" >> "${marker}"\nexit 99\n`);
   chmodSync(join(bin, "osascript"), 0o755);
-  client = new Client({ name: "test", version: "0" });
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve(import.meta.dir, "../src/index.ts")],
-      env: {
-        PATH: `${bin}:/usr/bin:/bin`,
-        HOME: fx.dir,
-        TMPDIR: fx.dir,
-        IMESSAGE_DB: fx.chatDb,
-        IMESSAGE_ADDRESSBOOK_DIR: fx.ab,
-        IMESSAGE_MCP_DRY_RUN: "1",
-        IMESSAGE_MCP_QUIET: "1",
-      },
-      stderr: "ignore",
-    }),
-  );
-});
+  // Fake launchctl: runs a submitted job's program right here, so no launchd job is ever created.
+  writeFileSync(join(bin, "launchctl"), `#!/bin/sh\n[ "$1" = submit ] || exit 0\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n`);
+  chmodSync(join(bin, "launchctl"), 0o755);
+
+  const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: repo });
+  if (build.exitCode !== 0) throw new Error(`build failed: ${build.stderr}`);
+  const packed = join(fx.dir, "pkg");
+  cpSync(join(repo, "dist"), join(packed, "dist"), { recursive: true });
+  cpSync(join(repo, "scripts"), join(packed, "scripts"), { recursive: true });
+  entry = join(packed, "dist/index.js");
+  env = {
+    PATH: `${bin}:/usr/bin:/bin`,
+    HOME: fx.dir,
+    TMPDIR: fx.dir,
+    IMESSAGE_DB: fx.chatDb,
+    IMESSAGE_ADDRESSBOOK_DIR: fx.ab,
+    IMESSAGE_MCP_DRY_RUN: "1",
+    IMESSAGE_MCP_QUIET: "1",
+  };
+  client = await connect();
+}, 60_000);
 afterAll(async () => {
   await client?.close();
   rmSync(fx.dir, { recursive: true, force: true });
+});
+
+test("the package is one bundled file with nothing to install", () => {
+  const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+  expect(pkg.dependencies ?? {}).toEqual({});
+  expect(pkg.bin["imessage-confirm-mcp"]).toBe("dist/index.js");
+  expect(readdirSync(join(repo, "dist"))).toEqual(["index.js"]);
+  expect(readFileSync(entry, "utf8").startsWith("#!/usr/bin/env bun")).toBe(true);
 });
 
 test("lists the expected tools", async () => {
@@ -88,6 +109,29 @@ test("send flow: prepare -> confirm required -> dry run; osascript never reached
   expect(existsSync(marker)).toBe(false);
 });
 
+test("prepare_send_file: preview, then dry run names a script that exists beside the bundle", async () => {
+  const file = join(fx.dir, "pic.png");
+  writeFileSync(file, "fake-png");
+  const p = (await call("prepare_send_file", { to: ALICE, path: file })).json;
+  expect(p.file.sha256).toBe(new Bun.CryptoHasher("sha256").update("fake-png").digest("hex"));
+  const r = (await call("send_prepared", { previewId: p.previewId, confirm: true })).json;
+  expect(r.status).toBe("dry_run");
+  expect(r.wouldRun[1]).toEndWith("pkg/scripts/send-file.applescript");
+  expect(existsSync(r.wouldRun[1])).toBe(true);
+  expect(existsSync(marker)).toBe(false);
+});
+
+test("launchd copy route finds the copy helper beside the bundle", async () => {
+  const c = await connect({ IMESSAGE_MCP_FORCE_LAUNCHD: "1" });
+  try {
+    const r: any = await c.callTool({ name: "list_chats", arguments: { limit: 1 } });
+    expect(r.isError).toBeFalsy();
+    expect(JSON.parse(r.content[0].text).chats[0].chatId).toBe(GROUP);
+  } finally {
+    await c.close();
+  }
+});
+
 test("message_status by chat", async () => {
   const r = (await call("message_status", { chat: "+15550100002", since: "3650d" })).json;
   expect(r.messages.map((m: any) => m.verdict)).toEqual(["failed", "delivered"]);
@@ -97,5 +141,7 @@ test("control: the fake osascript trap does record a call (resolve_contact me ru
   expect(existsSync(marker)).toBe(false);
   const r = await call("resolve_contact", { query: "me" });
   expect(r.json.matches).toEqual([]); // fake osascript exits 99 -> no card
-  expect(existsSync(marker)).toBe(true);
+  const script = readFileSync(marker, "utf8").trim();
+  expect(script).toEndWith("pkg/scripts/my-card.applescript");
+  expect(existsSync(script)).toBe(true);
 });

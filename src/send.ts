@@ -3,7 +3,7 @@
 // once. Nothing here logs message text, handles or numbers.
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { findChats, participantsOf, type NameOf } from "./messages.ts";
@@ -75,9 +75,18 @@ export interface SendDeps {
 const MAX_TEXT = 20_000;
 const MAX_FILE = 100 * 1024 * 1024;
 
+export const HASH_CHUNK = 1024 * 1024;
+
+/** SHA-256 of a file, read through one fixed buffer so memory does not grow with the file. */
 export function sha256File(path: string): string {
   const h = createHash("sha256");
-  h.update(new Uint8Array(require("node:fs").readFileSync(path)));
+  const buf = Buffer.allocUnsafe(HASH_CHUNK);
+  const fd = openSync(path, "r");
+  try {
+    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0; ) h.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
   return h.digest("hex");
 }
 

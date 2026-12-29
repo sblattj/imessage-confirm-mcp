@@ -47,6 +47,13 @@ Other MCP clients (`mcpServers` JSON):
 
 Requires Bun 1.2 or newer. The code uses `bun:sqlite` and other Bun APIs, so there is no Node build.
 
+The package runs as one bundled file (`dist/index.js`) plus `scripts/`. From a clone, build it and point your client at it:
+
+```bash
+bun install && bun run build
+claude mcp add imessage -s user -- bun "$PWD/dist/index.js"
+```
+
 ## Permissions
 
 - **Full Disk Access** for the app that hosts the server (your terminal, or the MCP client). Without it, the server falls back to copying the databases through a one-shot `launchctl submit` job that runs `bun` directly. In that case the `bun` binary the job runs needs Full Disk Access instead of the host app.
@@ -95,7 +102,7 @@ Example target handles are `+15550100001` or `alex@example.com`. A name is never
 
 ```bash
 bun install
-bun run test        # unit tests + stdio end-to-end test on synthetic fixture DBs
+bun run test        # unit tests + stdio end-to-end test of the bundled file on synthetic fixture DBs
 bun run smoke:live  # read-only smoke test on your real chat.db: counts and PASS/FAIL only (from a clone)
 ```
 
