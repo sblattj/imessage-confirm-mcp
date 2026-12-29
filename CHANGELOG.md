@@ -2,7 +2,7 @@
 
 ## 0.1.3
 
-- The package ships the server as one bundled file (`dist/index.js`) plus `scripts/`, with no runtime dependencies to install. Idle memory is lower. From a clone, `bun run build` makes the file; `bun src/index.ts` still works.
+- The package ships the server as one bundled file (`dist/index.js`) plus `scripts/`, with no runtime dependencies to install. Idle memory is lower. From a clone, `bun run build` makes the file; `bun src/index.ts` still works. License notices for the bundled libraries are in `THIRD_PARTY_LICENSES`.
 - Files to send are hashed in 1 MiB chunks, so hashing a large file no longer loads it into memory.
 
 ## 0.1.2

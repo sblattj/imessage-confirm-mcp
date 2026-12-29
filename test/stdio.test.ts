@@ -1,11 +1,11 @@
-// End-to-end through the shipped entry point: build the one bundled file, copy it with scripts/ to a
+// End-to-end through the shipped entry point: pack the package as it ships, unpack it into a
 // directory with no node_modules, spawn it over stdio against the fixture DBs, list tools, call them.
 // A fake `osascript` first on PATH records any call to a marker file, and the test asserts it was never
 // reached by a send (sends run in dry-run mode only).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ALICE, GROUP, buildFixtures } from "./fixture.ts";
 
@@ -13,12 +13,13 @@ let fx: ReturnType<typeof buildFixtures>;
 let client: Client;
 let marker: string;
 let entry: string;
+let packed: string;
 let env: Record<string, string>;
 const repo = resolve(import.meta.dir, "..");
 
 const connect = async (extra: Record<string, string> = {}) => {
   const c = new Client({ name: "test", version: "0" });
-  await c.connect(new StdioClientTransport({ command: process.execPath, args: [entry], env: { ...env, ...extra }, stderr: "ignore" }));
+  await c.connect(new StdioClientTransport({ command: process.execPath, args: ["--no-install", entry], env: { ...env, ...extra }, stderr: "ignore" }));
   return c;
 };
 
@@ -39,11 +40,15 @@ beforeAll(async () => {
   writeFileSync(join(bin, "launchctl"), `#!/bin/sh\n[ "$1" = submit ] || exit 0\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n`);
   chmodSync(join(bin, "launchctl"), 0o755);
 
-  const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: repo });
-  if (build.exitCode !== 0) throw new Error(`build failed: ${build.stderr}`);
-  const packed = join(fx.dir, "pkg");
-  cpSync(join(repo, "dist"), join(packed, "dist"), { recursive: true });
-  cpSync(join(repo, "scripts"), join(packed, "scripts"), { recursive: true });
+  rmSync(join(repo, "dist"), { recursive: true, force: true });
+  const run = (cmd: string[], cwd: string) => {
+    const r = Bun.spawnSync(cmd, { cwd });
+    if (r.exitCode !== 0) throw new Error(`${cmd.join(" ")} failed: ${r.stderr}`);
+  };
+  const tgz = join(fx.dir, "pkg.tgz");
+  run([process.execPath, "pm", "pack", "--filename", tgz], repo); // prepack builds the bundle
+  run(["/usr/bin/tar", "-xzf", tgz, "-C", fx.dir], fx.dir);
+  packed = join(fx.dir, "package");
   entry = join(packed, "dist/index.js");
   env = {
     PATH: `${bin}:/usr/bin:/bin`,
@@ -65,8 +70,19 @@ test("the package is one bundled file with nothing to install", () => {
   const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   expect(pkg.dependencies ?? {}).toEqual({});
   expect(pkg.bin["imessage-confirm-mcp"]).toBe("dist/index.js");
-  expect(readdirSync(join(repo, "dist"))).toEqual(["index.js"]);
+  expect(readdirSync(join(packed, "dist"))).toEqual(["index.js"]);
   expect(readFileSync(entry, "utf8").startsWith("#!/usr/bin/env bun")).toBe(true);
+});
+
+test("every bundled library has its license notice in the package", () => {
+  const out = join(fx.dir, "meta");
+  const r = Bun.spawnSync([process.execPath, "build", "src/index.ts", "--target=bun", `--outdir=${out}`, `--metafile=${join(out, "meta.json")}`], { cwd: repo });
+  expect(r.exitCode).toBe(0);
+  const inputs = Object.keys(JSON.parse(readFileSync(join(out, "meta.json"), "utf8")).inputs);
+  const names = new Set(inputs.flatMap((i) => i.split("node_modules/").length > 1 ? [i.split("node_modules/").pop()!.match(/^(@[^/]+\/)?[^/]+/)![0]] : []));
+  expect(names.size).toBeGreaterThan(0);
+  const notices = readFileSync(join(packed, "THIRD_PARTY_LICENSES"), "utf8");
+  for (const n of names) expect(notices).toContain(`\n${n} (`);
 });
 
 test("lists the expected tools", async () => {
@@ -116,7 +132,7 @@ test("prepare_send_file: preview, then dry run names a script that exists beside
   expect(p.file.sha256).toBe(new Bun.CryptoHasher("sha256").update("fake-png").digest("hex"));
   const r = (await call("send_prepared", { previewId: p.previewId, confirm: true })).json;
   expect(r.status).toBe("dry_run");
-  expect(r.wouldRun[1]).toEndWith("pkg/scripts/send-file.applescript");
+  expect(r.wouldRun[1]).toEndWith("package/scripts/send-file.applescript");
   expect(existsSync(r.wouldRun[1])).toBe(true);
   expect(existsSync(marker)).toBe(false);
 });
@@ -142,6 +158,6 @@ test("control: the fake osascript trap does record a call (resolve_contact me ru
   const r = await call("resolve_contact", { query: "me" });
   expect(r.json.matches).toEqual([]); // fake osascript exits 99 -> no card
   const script = readFileSync(marker, "utf8").trim();
-  expect(script).toEndWith("pkg/scripts/my-card.applescript");
+  expect(script).toEndWith("package/scripts/my-card.applescript");
   expect(existsSync(script)).toBe(true);
 });

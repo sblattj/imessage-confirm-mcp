@@ -295,6 +295,7 @@ describe("file hashing", () => {
       const chunks = steps.mock.calls.map((c: any[]) => c[0] as Uint8Array);
       expect(chunks.map((c) => c.length)).toEqual([HASH_CHUNK, HASH_CHUNK, HASH_CHUNK, 123]);
       expect(new Set(chunks.map((c) => c.buffer)).size).toBe(1);
+      expect(chunks[0]!.buffer.byteLength).toBe(HASH_CHUNK); // the buffer is not the whole file
     } finally {
       steps.mockRestore();
     }

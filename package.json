@@ -2,7 +2,6 @@
   "name": "imessage-confirm-mcp",
   "version": "0.1.3",
   "description": "A local stdio MCP server for macOS Messages where every send is a two-step, preview-bound confirmation.",
-  "module": "src/index.ts",
   "type": "module",
   "license": "MIT",
   "author": "Stephen Blatt",
@@ -35,7 +34,8 @@
     "scripts/*.applescript",
     "scripts/copy-snapshot.ts",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_LICENSES"
   ],
   "scripts": {
     "start": "bun src/index.ts",
